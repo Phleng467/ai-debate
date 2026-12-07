@@ -64,14 +64,16 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
 
 <dialog id="dlg">
   <h2>ตั้งค่า</h2>
-  <p style="font-size:13px">key เก็บไว้ในเบราว์เซอร์เครื่องนี้เท่านั้น ใส่เจ้าเดียวก็ใช้ได้ (เช่น Gemini ฟรี) ระบบจะให้เจ้านั้นสวมบทเป็นทั้ง 3 ตัวละคร ถ้าใส่ 2–3 เจ้า แต่ละตัวจะใช้ AI ของตัวเอง</p>
+  <p style="font-size:13px">key เก็บไว้ในเบราว์เซอร์เครื่องนี้เท่านั้น ใส่เจ้าเดียวหรือแค่ OpenRouter ก็ใช้ได้ ระบบจะให้สวมบทเป็นทั้ง 3 ตัวละคร ถ้าใส่ 2–3 เจ้า แต่ละตัวจะใช้ AI ของตัวเอง</p>
   <label>Anthropic key (Clau) <small><a href="https://console.anthropic.com" target="_blank">ขอ key</a></small><input type="password" id="k_claude"></label>
   <label>Gemini key (Gemi) <small><a href="https://aistudio.google.com/apikey" target="_blank">ขอ key ฟรี</a></small><input type="password" id="k_gemini"></label>
   <label>OpenAI key (Pito) <small><a href="https://platform.openai.com/api-keys" target="_blank">ขอ key</a></small><input type="password" id="k_gpt"></label>
+  <label>OpenRouter key (ตัวสำรอง ใช้โมเดลฟรีได้) <small><a href="https://openrouter.ai/keys" target="_blank">ขอ key</a></small><input type="password" id="k_or"></label>
   <label>ชื่อโมเดล <small>(เปลี่ยนได้ถ้าตัวเริ่มต้นใช้ไม่ได้)</small></label>
   <input type="text" id="m_claude" placeholder="claude-sonnet-5-5">
   <input type="text" id="m_gemini" placeholder="gemini-2.5-flash" style="margin-top:6px">
   <input type="text" id="m_gpt" placeholder="gpt-4o" style="margin-top:6px">
+  <input type="text" id="m_or" placeholder="OpenRouter: meta-llama/llama-3.3-70b-instruct:free" style="margin-top:6px">
   <div class="row"><button class="btn ghost" id="cancelBtn">ปิด</button><button class="btn" id="saveBtn">บันทึก</button></div>
 </dialog>
 
@@ -101,13 +103,15 @@ const AG = {
   gpt:{name:"Pito",tag:"GPT",key:"k_gpt",model:"gpt-4o",color:"#2f9e77"}
 };
 const cfg = () => JSON.parse(localStorage.getItem("debate_cfg")||"{}");
-const keyOf = id => (cfg()[AG[id].key]||"").trim();
-const modelOf = id => (cfg()["m_"+id]||"").trim() || AG[id].model;
+const OR_MODEL = "meta-llama/llama-3.3-70b-instruct:free";
+const keyOf = id => (cfg()[id==="openrouter"?"k_or":AG[id].key]||"").trim();
+const modelOf = id => (cfg()[id==="openrouter"?"m_or":"m_"+id]||"").trim() || (id==="openrouter"?OR_MODEL:AG[id].model);
 const withKey = () => Object.keys(AG).filter(keyOf);
 // ถ้ามี key แค่เจ้าเดียว ให้เจ้านั้นเล่นเป็นทั้ง 3 ตัวละคร (โหมดเล่นคนเดียว)
-const solo = () => withKey().length===1;
-const participants = () => solo() ? Object.keys(AG) : withKey();
-const providerOf = id => keyOf(id) ? id : withKey()[0];
+// OpenRouter เป็น "สมองสำรอง": ตัวละครที่ไม่มี key ของตัวเองจะใช้ OpenRouter (ถ้ามี) ไม่งั้นใช้เจ้าที่มี key
+const hasOR = () => !!keyOf("openrouter");
+const participants = () => withKey().length>=2 ? withKey() : (withKey().length+(hasOR()?1:0)>=1 ? Object.keys(AG) : []);
+const providerOf = id => keyOf(id) ? id : (hasOR() ? "openrouter" : withKey()[0]);
 const PERSONA = {
   claude:"นักคิดสร้างสรรค์ มองโลกในแง่ดี ชอบเสนอไอเดียใหม่ๆ",
   gemini:"นักวิพากษ์ ชอบตั้งคำถามและหาจุดอ่อนของข้อเสนอ แต่สุภาพ",
@@ -124,6 +128,10 @@ const setState = (id,s)=>{ const c=$("#c_"+id); c.classList.remove("talking","th
 async function callAI(id, prompt){
   const k=keyOf(id), m=modelOf(id);
   let r, j;
+  if(id==="openrouter"){
+    r=await fetch("https://openrouter.ai/api/v1/chat/completions",{method:"POST",headers:{"content-type":"application/json","authorization":"Bearer "+k,"X-Title":"AI Debate Room"},body:JSON.stringify({model:m,messages:[{role:"user",content:prompt}]})});
+    j=await r.json(); if(!r.ok) throw new Error(j.error?.message||r.status); return j.choices[0].message.content;
+  }
   if(id==="claude"){
     r=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"content-type":"application/json","x-api-key":k,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},body:JSON.stringify({model:m,max_tokens:1500,messages:[{role:"user",content:prompt}]})});
     j=await r.json(); if(!r.ok) throw new Error(j.error?.message||r.status); return j.content.map(c=>c.text||"").join("");
@@ -165,7 +173,7 @@ async function run(){
   const q=$("#inp").value.trim(); if(!q||busy) return;
   const ids=participants();
   if(!ids.length){ sys("ใส่ key อย่างน้อย 1 เจ้าก่อนนะ กด ⚙️ ตั้งค่า"); $("#dlg").showModal(); return; }
-  if(solo()) sys(`โหมดเล่นคนเดียว: ${AG[withKey()[0]].tag} สวมบทเป็นทั้ง 3 ตัวละคร`);
+  if(ids.some(i=>!keyOf(i))) sys("โหมดสวมบท: ตัวละครที่ไม่มี key ของตัวเองจะใช้ "+(hasOR()?"OpenRouter":AG[withKey()[0]].tag)+" แทน");
   busy=true; $("#send").disabled=true; $("#inp").value="";
   addMsg("user",q); history.push({who:"user",text:q});
   const rounds=+$("#rounds").value;
@@ -186,12 +194,12 @@ $("#inp").addEventListener("keydown",e=>{ if(e.key==="Enter"&&!e.shiftKey){e.pre
 $("#clearBtn").onclick=()=>{ history=[]; chat.innerHTML='<div class="sys">เริ่มคุยใหม่ ✨</div>'; };
 
 // ---------- ตั้งค่า ----------
-const ids=["k_claude","k_gemini","k_gpt","m_claude","m_gemini","m_gpt"];
+const ids=["k_claude","k_gemini","k_gpt","k_or","m_claude","m_gemini","m_gpt","m_or"];
 $("#setBtn").onclick=()=>{ const c=cfg(); ids.forEach(i=>$("#"+i).value=c[i]||""); $("#dlg").showModal(); };
 $("#cancelBtn").onclick=()=>$("#dlg").close();
 $("#saveBtn").onclick=()=>{ const c={}; ids.forEach(i=>c[i]=$("#"+i).value); localStorage.setItem("debate_cfg",JSON.stringify(c)); $("#dlg").close(); refreshStage(); };
 refreshStage();
-if(!withKey().length) setTimeout(()=>$("#setBtn").click(),300);
+if(!participants().length) setTimeout(()=>$("#setBtn").click(),300);
 </script>
 </body>
 </html>
