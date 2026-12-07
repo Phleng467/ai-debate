@@ -73,7 +73,7 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
   <input type="text" id="m_claude" placeholder="claude-sonnet-5-5">
   <input type="text" id="m_gemini" placeholder="gemini-2.5-flash" style="margin-top:6px">
   <input type="text" id="m_gpt" placeholder="gpt-4o" style="margin-top:6px">
-  <input type="text" id="m_or" placeholder="OpenRouter: meta-llama/llama-3.3-70b-instruct:free" style="margin-top:6px">
+  <input type="text" id="m_or" placeholder="OpenRouter: เว้นว่าง = เลือกโมเดลฟรีให้อัตโนมัติ" style="margin-top:6px">
   <div class="row"><button class="btn ghost" id="cancelBtn">ปิด</button><button class="btn" id="saveBtn">บันทึก</button></div>
 </dialog>
 
@@ -124,13 +124,37 @@ $("#stage").innerHTML = Object.entries(AG).map(([id,a])=>
 function refreshStage(){ const on=participants(); for(const id in AG) $("#c_"+id).classList.toggle("off", !on.includes(id)); }
 const setState = (id,s)=>{ const c=$("#c_"+id); c.classList.remove("talking","thinking"); if(s)c.classList.add(s); };
 
+// ---------- OpenRouter: หาโมเดลฟรีล่าสุดเอง ----------
+let orWorking=null, orCache=null;
+async function freeModels(){
+  if(!orCache){
+    const j=await (await fetch("https://openrouter.ai/api/v1/models")).json();
+    const free=(j.data||[]).filter(x=>x.pricing&&+x.pricing.prompt===0&&+x.pricing.completion===0&&(x.architecture?.output_modalities||["text"]).includes("text"));
+    const pref=/llama|gemma|qwen|deepseek|gpt-oss|mistral|glm/i;
+    free.sort((a,b)=>(pref.test(b.id)-pref.test(a.id))||((b.context_length||0)-(a.context_length||0)));
+    orCache=free.map(x=>x.id);
+  }
+  return orWorking?[orWorking,...orCache.filter(x=>x!==orWorking)]:orCache;
+}
+
 // ---------- เรียก API (ตรงจากเบราว์เซอร์) ----------
 async function callAI(id, prompt){
   const k=keyOf(id), m=modelOf(id);
   let r, j;
   if(id==="openrouter"){
-    r=await fetch("https://openrouter.ai/api/v1/chat/completions",{method:"POST",headers:{"content-type":"application/json","authorization":"Bearer "+k,"X-Title":"AI Debate Room"},body:JSON.stringify({model:m,messages:[{role:"user",content:prompt}]})});
-    j=await r.json(); if(!r.ok) throw new Error(j.error?.message||r.status); return j.choices[0].message.content;
+    const post=async mm=>{
+      const r=await fetch("https://openrouter.ai/api/v1/chat/completions",{method:"POST",headers:{"content-type":"application/json","authorization":"Bearer "+k,"X-Title":"AI Debate Room"},body:JSON.stringify({model:mm,messages:[{role:"user",content:prompt}]})});
+      const j=await r.json(); if(!r.ok) throw new Error(j.error?.message||r.status);
+      const t=j.choices?.[0]?.message?.content; if(!t) throw new Error("โมเดลไม่ตอบ");
+      return t;
+    };
+    if((cfg().m_or||"").trim()) return post(m); // ผู้ใช้ระบุโมเดลเอง
+    const cands=await freeModels(); let lastErr;
+    for(const mm of cands.slice(0,5)){
+      try{ const t=await post(mm); orWorking=mm; return t; }
+      catch(e){ lastErr=e; if(orWorking===mm) orWorking=null; }
+    }
+    throw lastErr||new Error("ไม่พบโมเดลฟรีที่ใช้ได้ใน OpenRouter");
   }
   if(id==="claude"){
     r=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"content-type":"application/json","x-api-key":k,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},body:JSON.stringify({model:m,max_tokens:1500,messages:[{role:"user",content:prompt}]})});
@@ -164,23 +188,25 @@ async function turn(id, instruction){
     setState(id,"talking"); addMsg(id,t); history.push({who:id,text:t});
     await new Promise(r=>setTimeout(r,Math.min(2500,600+t.length*8)));
     return t;
-  }catch(e){ addMsg(id,"⚠️ "+e.message,"err"); }
+  }catch(e){ addMsg(id,"⚠️ "+e.message,"err"); fails++; }
   finally{ setState(id,null); }
 }
 
-let busy=false;
+let busy=false, fails=0;
 async function run(){
   const q=$("#inp").value.trim(); if(!q||busy) return;
   const ids=participants();
   if(!ids.length){ sys("ใส่ key อย่างน้อย 1 เจ้าก่อนนะ กด ⚙️ ตั้งค่า"); $("#dlg").showModal(); return; }
   if(ids.some(i=>!keyOf(i))) sys("โหมดสวมบท: ตัวละครที่ไม่มี key ของตัวเองจะใช้ "+(hasOR()?"OpenRouter":AG[withKey()[0]].tag)+" แทน");
-  busy=true; $("#send").disabled=true; $("#inp").value="";
+  busy=true; fails=0; $("#send").disabled=true; $("#inp").value="";
   addMsg("user",q); history.push({who:"user",text:q});
   const rounds=+$("#rounds").value;
   for(let r=1;r<=rounds;r++){
     sys(r===1?"รอบ 1 · ทุกคนให้ความเห็น":`รอบ ${r} · ดูความเห็นกันแล้วปรับปรุง`);
-    for(const id of ids)
+    for(const id of ids){
+      if(fails>=3){ sys("หยุดก่อน: error ซ้ำหลายครั้ง ลองเช็ก key/ชื่อโมเดลในหน้าตั้งค่า"); busy=false; $("#send").disabled=false; return; }
       await turn(id, r===1?"ให้ความเห็นต่อคำถามล่าสุดของผู้ใช้":"อ่านความเห็นของคนอื่นแล้ว บอกว่าเห็นด้วย/ไม่เห็นด้วยตรงไหน แล้วปรับคำตอบของคุณให้ดีขึ้น");
+    }
   }
   sys("สรุปคำตอบสุดท้าย");
   const judge=ids.includes("claude")?"claude":ids[0];
