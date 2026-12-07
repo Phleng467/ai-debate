@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ห้องถก AI · Clau × Gemi × Pito</title>
+<style>
+:root{--bg:#fff8f0;--ink:#3b2f2f;--card:#fff;--line:#f0e2d0}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Noto Sans Thai","Sarabun",system-ui,sans-serif;background:var(--bg);color:var(--ink);height:100vh;display:flex;flex-direction:column}
+header{display:flex;align-items:center;justify-content:space-between;padding:10px 16px;border-bottom:2px solid var(--line);background:#fff}
+header h1{font-size:18px;margin:0}
+button{font:inherit;cursor:pointer}
+.btn{border:0;border-radius:999px;padding:8px 16px;background:#ff9d57;color:#fff;font-weight:700}
+.btn.ghost{background:#fff;color:var(--ink);border:2px solid var(--line)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+#stage{display:flex;justify-content:space-around;padding:12px 8px 0;background:linear-gradient(#ffeedd,var(--bg))}
+.char{text-align:center;width:120px;transition:opacity .2s}
+.char.off{opacity:.3;filter:grayscale(1)}
+.char svg{width:96px;height:96px;overflow:visible}
+.char .name{font-weight:700;font-size:13px}
+.char .tag{font-size:11px;opacity:.6}
+.char.talking svg{animation:bounce .45s infinite alternate}
+.char.talking .mouth{animation:talk .25s infinite alternate;transform-origin:center;transform-box:fill-box}
+.char.thinking::after{content:"…";display:block;font-size:20px;animation:blink 1s infinite}
+.eye{animation:blinkeye 4s infinite;transform-box:fill-box;transform-origin:center}
+@keyframes bounce{to{transform:translateY(-8px)}}
+@keyframes talk{to{transform:scaleY(1.8)}}
+@keyframes blink{50%{opacity:.2}}
+@keyframes blinkeye{0%,94%,100%{transform:scaleY(1)}97%{transform:scaleY(.1)}}
+#chat{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:12px}
+.msg{display:flex;gap:8px;max-width:88%;align-items:flex-start}
+.msg.user{align-self:flex-end;flex-direction:row-reverse}
+.msg .ava{width:38px;height:38px;flex:none}
+.bubble{background:var(--card);border:2px solid var(--line);border-radius:16px;padding:8px 12px;white-space:pre-wrap;line-height:1.5;font-size:15px}
+.msg .who{font-size:11px;font-weight:700;opacity:.6;margin-bottom:2px}
+.msg.user .bubble{background:#ffe3c9}
+.msg.final .bubble{border-color:#ff9d57;background:#fff4e6}
+.sys{align-self:center;font-size:12px;opacity:.6;background:#fff;border:1px dashed var(--line);border-radius:999px;padding:3px 12px}
+.err .bubble{border-color:#e66;background:#fff0f0}
+footer{padding:10px 14px;border-top:2px solid var(--line);background:#fff;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+footer textarea{flex:1;min-width:200px;border:2px solid var(--line);border-radius:14px;padding:8px 12px;font:inherit;resize:none;height:44px}
+footer label{font-size:12px}
+dialog{border:0;border-radius:18px;padding:20px;max-width:440px;width:92%;box-shadow:0 10px 40px #0004}
+dialog h2{margin-top:0}
+dialog label{display:block;font-size:13px;font-weight:700;margin-top:10px}
+dialog input[type=text],dialog input[type=password]{width:100%;padding:8px;border:2px solid var(--line);border-radius:10px;font:inherit}
+dialog small{opacity:.65;font-weight:400}
+dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
+</style>
+</head>
+<body>
+<header>
+  <h1>🫧 ห้องถก AI</h1>
+  <div><button class="btn ghost" id="clearBtn">ล้างแชท</button> <button class="btn" id="setBtn">⚙️ ตั้งค่า / ใส่ key</button></div>
+</header>
+<div id="stage"></div>
+<div id="chat"><div class="sys">พิมพ์คำถามด้านล่าง แล้วดูน้องๆ ถกกันได้เลย ✨</div></div>
+<footer>
+  <textarea id="inp" placeholder="ถามอะไรดี… (Enter ส่ง, Shift+Enter ขึ้นบรรทัดใหม่)"></textarea>
+  <label>รอบ <select id="rounds"><option>1</option><option selected>2</option><option>3</option></select></label>
+  <button class="btn" id="send">ส่ง</button>
+</footer>
+
+<dialog id="dlg">
+  <h2>ตั้งค่า</h2>
+  <p style="font-size:13px">key เก็บไว้ในเบราว์เซอร์เครื่องนี้เท่านั้น ใส่แค่ 2 เจ้าก็ใช้ได้ ตัวที่ไม่มี key จะนอนพักอยู่</p>
+  <label>Anthropic key (Clau) <small><a href="https://console.anthropic.com" target="_blank">ขอ key</a></small><input type="password" id="k_claude"></label>
+  <label>Gemini key (Gemi) <small><a href="https://aistudio.google.com/apikey" target="_blank">ขอ key ฟรี</a></small><input type="password" id="k_gemini"></label>
+  <label>OpenAI key (Pito) <small><a href="https://platform.openai.com/api-keys" target="_blank">ขอ key</a></small><input type="password" id="k_gpt"></label>
+  <label>ชื่อโมเดล <small>(เปลี่ยนได้ถ้าตัวเริ่มต้นใช้ไม่ได้)</small></label>
+  <input type="text" id="m_claude" placeholder="claude-sonnet-5-5">
+  <input type="text" id="m_gemini" placeholder="gemini-2.5-flash" style="margin-top:6px">
+  <input type="text" id="m_gpt" placeholder="gpt-4o" style="margin-top:6px">
+  <div class="row"><button class="btn ghost" id="cancelBtn">ปิด</button><button class="btn" id="saveBtn">บันทึก</button></div>
+</dialog>
+
+<script>
+const $ = s => document.querySelector(s);
+
+// ---------- ตัวละคร (SVG น่ารักๆ) ----------
+const face = (cx,cy)=>`
+  <g class="eye"><ellipse cx="${cx-14}" cy="${cy}" rx="4.5" ry="6" fill="#3b2f2f"/><circle cx="${cx-15.5}" cy="${cy-2}" r="1.6" fill="#fff"/></g>
+  <g class="eye"><ellipse cx="${cx+14}" cy="${cy}" rx="4.5" ry="6" fill="#3b2f2f"/><circle cx="${cx+12.5}" cy="${cy-2}" r="1.6" fill="#fff"/></g>
+  <ellipse cx="${cx-24}" cy="${cy+9}" rx="5" ry="3" fill="#ff8aa1" opacity=".6"/>
+  <ellipse cx="${cx+24}" cy="${cy+9}" rx="5" ry="3" fill="#ff8aa1" opacity=".6"/>
+  <ellipse class="mouth" cx="${cx}" cy="${cy+11}" rx="5" ry="2.6" fill="#a8324a"/>`;
+const SVG = {
+  claude:`<svg viewBox="0 0 100 100"><path d="M18 40 L26 12 L44 28Z M82 40 L74 12 L56 28Z" fill="#e8743b"/><path d="M24 36 L28 20 L38 29Z M76 36 L72 20 L62 29Z" fill="#ffb59a"/>
+    <ellipse cx="50" cy="60" rx="38" ry="33" fill="#ff9d57"/><ellipse cx="50" cy="72" rx="20" ry="14" fill="#ffd9b8"/>${face(50,55)}</svg>`,
+  gemini:`<svg viewBox="0 0 100 100"><path d="M50 2 L55 14 L67 18 L55 22 L50 34 L45 22 L33 18 L45 14Z" fill="#ffd54a"/>
+    <ellipse cx="50" cy="62" rx="38" ry="32" fill="#7ea7ff"/><ellipse cx="50" cy="74" rx="20" ry="13" fill="#cfdcff"/>${face(50,58)}</svg>`,
+  gpt:`<svg viewBox="0 0 100 100"><line x1="50" y1="26" x2="50" y2="10" stroke="#3b9b7a" stroke-width="3"/><circle cx="50" cy="9" r="5" fill="#ff6b8b"/>
+    <rect x="12" y="26" width="76" height="66" rx="26" fill="#5fd3a8"/><rect x="26" y="70" width="48" height="16" rx="8" fill="#c9f2e1"/>
+    <rect x="4" y="50" width="9" height="16" rx="4" fill="#3b9b7a"/><rect x="87" y="50" width="9" height="16" rx="4" fill="#3b9b7a"/>${face(50,54)}</svg>`,
+  user:`<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" fill="#ffd9b8"/><path d="M14 44 Q50 -6 86 44 Q70 30 50 30 Q30 30 14 44Z" fill="#5b3a29"/>${face(50,56)}</svg>`
+};
+const AG = {
+  claude:{name:"Clau",tag:"Claude",key:"k_claude",model:"claude-sonnet-5-5",color:"#e8743b"},
+  gemini:{name:"Gemi",tag:"Gemini",key:"k_gemini",model:"gemini-2.5-flash",color:"#4f7fe0"},
+  gpt:{name:"Pito",tag:"GPT",key:"k_gpt",model:"gpt-4o",color:"#2f9e77"}
+};
+const cfg = () => JSON.parse(localStorage.getItem("debate_cfg")||"{}");
+const keyOf = id => (cfg()[AG[id].key]||"").trim();
+const modelOf = id => (cfg()["m_"+id]||"").trim() || AG[id].model;
+const active = () => Object.keys(AG).filter(keyOf);
+
+// stage
+$("#stage").innerHTML = Object.entries(AG).map(([id,a])=>
+  `<div class="char" id="c_${id}">${SVG[id]}<div class="name" style="color:${a.color}">${a.name}</div><div class="tag">${a.tag}</div></div>`).join("");
+function refreshStage(){ for(const id in AG) $("#c_"+id).classList.toggle("off", !keyOf(id)); }
+const setState = (id,s)=>{ const c=$("#c_"+id); c.classList.remove("talking","thinking"); if(s)c.classList.add(s); };
+
+// ---------- เรียก API (ตรงจากเบราว์เซอร์) ----------
+async function callAI(id, prompt){
+  const k=keyOf(id), m=modelOf(id);
+  let r, j;
+  if(id==="claude"){
+    r=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"content-type":"application/json","x-api-key":k,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},body:JSON.stringify({model:m,max_tokens:1500,messages:[{role:"user",content:prompt}]})});
+    j=await r.json(); if(!r.ok) throw new Error(j.error?.message||r.status); return j.content.map(c=>c.text||"").join("");
+  }
+  if(id==="gemini"){
+    r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`,{method:"POST",headers:{"content-type":"application/json","x-goog-api-key":k},body:JSON.stringify({contents:[{parts:[{text:prompt}]}]})});
+    j=await r.json(); if(!r.ok) throw new Error(j.error?.message||r.status); return j.candidates[0].content.parts.map(p=>p.text||"").join("");
+  }
+  r=await fetch("https://api.openai.com/v1/chat/completions",{method:"POST",headers:{"content-type":"application/json","authorization":"Bearer "+k},body:JSON.stringify({model:m,messages:[{role:"user",content:prompt}]})});
+  j=await r.json(); if(!r.ok) throw new Error(j.error?.message||r.status); return j.choices[0].message.content;
+}
+
+// ---------- แชท ----------
+const chat=$("#chat");
+function addMsg(who, text, cls=""){
+  const d=document.createElement("div"); d.className="msg "+(who==="user"?"user ":"")+cls;
+  const name = who==="user"?"คุณ":AG[who].name;
+  d.innerHTML=`<div class="ava">${SVG[who]}</div><div><div class="who">${name}</div><div class="bubble"></div></div>`;
+  d.querySelector(".bubble").textContent=text; chat.appendChild(d); chat.scrollTop=chat.scrollHeight; return d;
+}
+function sys(t){const d=document.createElement("div");d.className="sys";d.textContent=t;chat.appendChild(d);chat.scrollTop=chat.scrollHeight;}
+let history=[]; // {who,text}
+const transcript=()=>history.map(h=>`${h.who==="user"?"ผู้ใช้":AG[h.who].name}: ${h.text}`).join("\n\n");
+
+async function turn(id, instruction){
+  setState(id,"thinking");
+  const prompt=`คุณคือ ${AG[id].name} (${AG[id].tag}) ในห้องถกของ AI หลายตัวและผู้ใช้ ตอบเป็นภาษาไทย น้ำเสียงเป็นกันเอง กระชับ ไม่เกิน 6 ประโยค\n\nบทสนทนาจนถึงตอนนี้:\n${transcript()}\n\n${instruction}`;
+  try{
+    const t=(await callAI(id,prompt)).trim();
+    setState(id,"talking"); addMsg(id,t); history.push({who:id,text:t});
+    await new Promise(r=>setTimeout(r,Math.min(2500,600+t.length*8)));
+    return t;
+  }catch(e){ addMsg(id,"⚠️ "+e.message,"err"); }
+  finally{ setState(id,null); }
+}
+
+let busy=false;
+async function run(){
+  const q=$("#inp").value.trim(); if(!q||busy) return;
+  const ids=active();
+  if(ids.length<2){ sys("ต้องมี key อย่างน้อย 2 เจ้าก่อนนะ กด ⚙️ ตั้งค่า"); $("#dlg").showModal(); return; }
+  busy=true; $("#send").disabled=true; $("#inp").value="";
+  addMsg("user",q); history.push({who:"user",text:q});
+  const rounds=+$("#rounds").value;
+  for(let r=1;r<=rounds;r++){
+    sys(r===1?"รอบ 1 · ทุกคนให้ความเห็น":`รอบ ${r} · ดูความเห็นกันแล้วปรับปรุง`);
+    for(const id of ids)
+      await turn(id, r===1?"ให้ความเห็นต่อคำถามล่าสุดของผู้ใช้":"อ่านความเห็นของคนอื่นแล้ว บอกว่าเห็นด้วย/ไม่เห็นด้วยตรงไหน แล้วปรับคำตอบของคุณให้ดีขึ้น");
+  }
+  sys("สรุปคำตอบสุดท้าย");
+  const judge=ids.includes("claude")?"claude":ids[0];
+  const before=chat.children.length;
+  await turn(judge,"สรุปการถกทั้งหมดเป็นคำตอบเดียวที่ดีที่สุดให้ผู้ใช้ (ยาวได้ถึง 10 ประโยค) และบอกจุดที่ยังเห็นต่างกัน");
+  const last=chat.lastElementChild; if(last&&last.classList.contains("msg")) last.classList.add("final");
+  busy=false; $("#send").disabled=false;
+}
+$("#send").onclick=run;
+$("#inp").addEventListener("keydown",e=>{ if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();run();} });
+$("#clearBtn").onclick=()=>{ history=[]; chat.innerHTML='<div class="sys">เริ่มคุยใหม่ ✨</div>'; };
+
+// ---------- ตั้งค่า ----------
+const ids=["k_claude","k_gemini","k_gpt","m_claude","m_gemini","m_gpt"];
+$("#setBtn").onclick=()=>{ const c=cfg(); ids.forEach(i=>$("#"+i).value=c[i]||""); $("#dlg").showModal(); };
+$("#cancelBtn").onclick=()=>$("#dlg").close();
+$("#saveBtn").onclick=()=>{ const c={}; ids.forEach(i=>c[i]=$("#"+i).value); localStorage.setItem("debate_cfg",JSON.stringify(c)); $("#dlg").close(); refreshStage(); };
+refreshStage();
+if(active().length<2) setTimeout(()=>$("#setBtn").click(),300);
+</script>
+</body>
+</html>
