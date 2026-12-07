@@ -64,7 +64,7 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
 
 <dialog id="dlg">
   <h2>ตั้งค่า</h2>
-  <p style="font-size:13px">key เก็บไว้ในเบราว์เซอร์เครื่องนี้เท่านั้น ใส่แค่ 2 เจ้าก็ใช้ได้ ตัวที่ไม่มี key จะนอนพักอยู่</p>
+  <p style="font-size:13px">key เก็บไว้ในเบราว์เซอร์เครื่องนี้เท่านั้น ใส่เจ้าเดียวก็ใช้ได้ (เช่น Gemini ฟรี) ระบบจะให้เจ้านั้นสวมบทเป็นทั้ง 3 ตัวละคร ถ้าใส่ 2–3 เจ้า แต่ละตัวจะใช้ AI ของตัวเอง</p>
   <label>Anthropic key (Clau) <small><a href="https://console.anthropic.com" target="_blank">ขอ key</a></small><input type="password" id="k_claude"></label>
   <label>Gemini key (Gemi) <small><a href="https://aistudio.google.com/apikey" target="_blank">ขอ key ฟรี</a></small><input type="password" id="k_gemini"></label>
   <label>OpenAI key (Pito) <small><a href="https://platform.openai.com/api-keys" target="_blank">ขอ key</a></small><input type="password" id="k_gpt"></label>
@@ -103,12 +103,21 @@ const AG = {
 const cfg = () => JSON.parse(localStorage.getItem("debate_cfg")||"{}");
 const keyOf = id => (cfg()[AG[id].key]||"").trim();
 const modelOf = id => (cfg()["m_"+id]||"").trim() || AG[id].model;
-const active = () => Object.keys(AG).filter(keyOf);
+const withKey = () => Object.keys(AG).filter(keyOf);
+// ถ้ามี key แค่เจ้าเดียว ให้เจ้านั้นเล่นเป็นทั้ง 3 ตัวละคร (โหมดเล่นคนเดียว)
+const solo = () => withKey().length===1;
+const participants = () => solo() ? Object.keys(AG) : withKey();
+const providerOf = id => keyOf(id) ? id : withKey()[0];
+const PERSONA = {
+  claude:"นักคิดสร้างสรรค์ มองโลกในแง่ดี ชอบเสนอไอเดียใหม่ๆ",
+  gemini:"นักวิพากษ์ ชอบตั้งคำถามและหาจุดอ่อนของข้อเสนอ แต่สุภาพ",
+  gpt:"นักปฏิบัติ คิดเรื่องตัวเลข ขั้นตอน และความเป็นไปได้จริง"
+};
 
 // stage
 $("#stage").innerHTML = Object.entries(AG).map(([id,a])=>
   `<div class="char" id="c_${id}">${SVG[id]}<div class="name" style="color:${a.color}">${a.name}</div><div class="tag">${a.tag}</div></div>`).join("");
-function refreshStage(){ for(const id in AG) $("#c_"+id).classList.toggle("off", !keyOf(id)); }
+function refreshStage(){ const on=participants(); for(const id in AG) $("#c_"+id).classList.toggle("off", !on.includes(id)); }
 const setState = (id,s)=>{ const c=$("#c_"+id); c.classList.remove("talking","thinking"); if(s)c.classList.add(s); };
 
 // ---------- เรียก API (ตรงจากเบราว์เซอร์) ----------
@@ -141,9 +150,9 @@ const transcript=()=>history.map(h=>`${h.who==="user"?"ผู้ใช้":AG[h.
 
 async function turn(id, instruction){
   setState(id,"thinking");
-  const prompt=`คุณคือ ${AG[id].name} (${AG[id].tag}) ในห้องถกของ AI หลายตัวและผู้ใช้ ตอบเป็นภาษาไทย น้ำเสียงเป็นกันเอง กระชับ ไม่เกิน 6 ประโยค\n\nบทสนทนาจนถึงตอนนี้:\n${transcript()}\n\n${instruction}`;
+  const prompt=`คุณคือ ${AG[id].name} (${AG[id].tag}) ในห้องถกของ AI หลายตัวและผู้ใช้ บทบาทของคุณ: ${PERSONA[id]} ตอบตามบทบาทนี้ให้ชัด ตอบเป็นภาษาไทย น้ำเสียงเป็นกันเอง กระชับ ไม่เกิน 6 ประโยค\n\nบทสนทนาจนถึงตอนนี้:\n${transcript()}\n\n${instruction}`;
   try{
-    const t=(await callAI(id,prompt)).trim();
+    const t=(await callAI(providerOf(id),prompt)).trim();
     setState(id,"talking"); addMsg(id,t); history.push({who:id,text:t});
     await new Promise(r=>setTimeout(r,Math.min(2500,600+t.length*8)));
     return t;
@@ -154,8 +163,9 @@ async function turn(id, instruction){
 let busy=false;
 async function run(){
   const q=$("#inp").value.trim(); if(!q||busy) return;
-  const ids=active();
-  if(ids.length<2){ sys("ต้องมี key อย่างน้อย 2 เจ้าก่อนนะ กด ⚙️ ตั้งค่า"); $("#dlg").showModal(); return; }
+  const ids=participants();
+  if(!ids.length){ sys("ใส่ key อย่างน้อย 1 เจ้าก่อนนะ กด ⚙️ ตั้งค่า"); $("#dlg").showModal(); return; }
+  if(solo()) sys(`โหมดเล่นคนเดียว: ${AG[withKey()[0]].tag} สวมบทเป็นทั้ง 3 ตัวละคร`);
   busy=true; $("#send").disabled=true; $("#inp").value="";
   addMsg("user",q); history.push({who:"user",text:q});
   const rounds=+$("#rounds").value;
@@ -181,7 +191,7 @@ $("#setBtn").onclick=()=>{ const c=cfg(); ids.forEach(i=>$("#"+i).value=c[i]||""
 $("#cancelBtn").onclick=()=>$("#dlg").close();
 $("#saveBtn").onclick=()=>{ const c={}; ids.forEach(i=>c[i]=$("#"+i).value); localStorage.setItem("debate_cfg",JSON.stringify(c)); $("#dlg").close(); refreshStage(); };
 refreshStage();
-if(active().length<2) setTimeout(()=>$("#setBtn").click(),300);
+if(!withKey().length) setTimeout(()=>$("#setBtn").click(),300);
 </script>
 </body>
 </html>
